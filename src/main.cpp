@@ -15,8 +15,7 @@
 
 #include "askare/calendarmodel.h"
 #include "askare/config.h"
-#include "askare/notificationhints.h"
-#include "askare/reminders.h"
+#include "askare/daemonclient.h"
 #include "askare/session.h"
 #include "askare/smartlistmodel.h"
 #include "askare/store.h"
@@ -41,9 +40,9 @@ int main(int argc, char *argv[])
     CalendarModel calendars(&store);
     TaskModel tasks(&store);
     SmartListModel smartLists(&config, &tasks, &store);
-    Session session(&config, &store, &calendars, &tasks, &smartLists);
-    Reminders reminders(&store);
-    NotificationHints notificationHints;
+    DaemonClient daemonClient(&config);
+    Session session(&config, &store, &calendars, &tasks, &smartLists,
+                    nullptr, &daemonClient);
 
     QScopedPointer<QQuickView> view(SailfishApp::createView());
 
@@ -56,8 +55,6 @@ int main(int argc, char *argv[])
     context->setContextProperty(QStringLiteral("Calendars"), &calendars);
     context->setContextProperty(QStringLiteral("Tasks"), &tasks);
     context->setContextProperty(QStringLiteral("SmartLists"), &smartLists);
-    context->setContextProperty(QStringLiteral("Reminders"), &reminders);
-    context->setContextProperty(QStringLiteral("NotificationHints"), &notificationHints);
 
     view->setSource(SailfishApp::pathTo(QStringLiteral("qml/harbour-askare.qml")));
     view->show();

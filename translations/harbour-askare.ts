@@ -1208,7 +1208,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Refresh when the app starts</source>
+        <source>Refresh when the background service starts</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1216,7 +1216,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Only while Askare is running.</source>
+        <source>Runs even while Askare is closed.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

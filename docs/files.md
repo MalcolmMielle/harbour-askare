@@ -9,14 +9,14 @@ nav_order: 5
 
 ## Syncing
 
-A sync reads every task list of the server, merges what it finds into the copy on the device, and uploads whatever was changed here. **Sync** sits in the pulley menu of the task list and of the Lists page, and on the cover.
+A sync reads every task list of the server, merges what it finds into the copy on the device, and uploads whatever was changed here. **Sync** sits in the pulley menu of the task list and of the Lists page, and on the cover. The `askare-daemon` user service owns every network sync, whether it was requested in the app or triggered by a timer; closing the app does not stop it.
 
 Three settings decide when a sync happens on its own:
 
 | Setting | Default | What it does |
 |---|---|---|
-| Sync when the app starts | On | One sync as Askare opens |
-| Automatic sync | Off | Every 5, 15, 30 or 60 minutes, only while Askare is running |
+| Refresh when the background service starts | On | One sync when the user service starts, rather than every time the app opens |
+| Automatic refresh | Off | Every 5, 15, 30 or 60 minutes, including while Askare is closed |
 | Sync after saving a task | On | Fetches the server's changes once a saved task has been uploaded |
 
 Changes made on the device are kept and uploaded on the next sync, so tasks can be written while the server is out of reach. A task the server keeps rejecting stays marked as changed and is offered again on each run; the reason the server gave is shown above the task list and on the settings page.
@@ -28,7 +28,7 @@ A sync reads the server's version before it uploads anything, so a task changed 
 * **Keep my version** uploads the change made here, over the version the server holds.
 * **Keep the server's version** takes what the server holds and drops the change made here.
 
-A task changed to the same effect on both sides is settled without asking. The questions are not written down anywhere: Askare closed before they are answered meets the same tasks again on the next sync.
+A task changed to the same effect on both sides is settled without asking. The questions are held by the daemon, not written down anywhere: closing the app leaves them available when it reopens, while restarting the daemon means the next sync meets the same tasks again.
 
 A task you have open in the editor is no different: the version is the one it had when you opened it, and the edit is made over the task as you opened it, so a sync that brings a newer task while the dialog is up neither lends your older text the newer version nor folds the newer version into it. Accepting the dialog then asks the same question as any other refusal, with the two versions you would expect to choose between, rather than writing over what the server has since been given.
 
@@ -58,7 +58,7 @@ A refresh that cannot be written is left for the next one and says nothing: the 
 
 Sailjail, the Sailfish OS sandbox, gives the app three private directories named after the organisation and application of its desktop file:
 
-* `~/.config/org.frapps/harbour-askare` - `settings.conf`, holding the server address, the user name, and the preferences above
+* `~/.config/org.frapps/harbour-askare` - `settings.conf`, holding the server address, the user name, and the preferences above; `daemon.sock` and `daemon.lock` are the owner-only local IPC socket and single-instance lock
 * `~/.local/share/org.frapps/harbour-askare` - `askare.db`, the copy of the lists and tasks
 * `~/.cache/org.frapps/harbour-askare` - whatever the web view leaves behind while signing in; Askare writes nothing of its own there
 
@@ -74,7 +74,7 @@ The app password is not in any of them; it lives in Sailfish Secrets. Signing ou
 | `Secrets` | The app password in Sailfish Secrets |
 | `WebView` | Signing in through the server's own page |
 
-Askare reads no documents, pictures or memory cards, and does not open the calendar of the device.
+Askare reads no documents, pictures or memory cards, and does not open the calendar of the device. The GUI keeps these Sailjail permissions. The daemon runs as the same user outside Sailjail and needs no extra permission grants; its JSON-lines socket is inside the private config directory, is accessible only to that user, and never carries the app password.
 
 ## Backup
 

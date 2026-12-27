@@ -19,6 +19,7 @@
 
 class CalendarModel;
 class SmartListModel;
+class SyncBridge;
 class TaskModel;
 
 class Session : public QObject
@@ -64,12 +65,16 @@ class Session : public QObject
 public:
     explicit Session(Config *config, Store *store, CalendarModel *calendars,
                      TaskModel *tasks, SmartListModel *smartLists,
-                     QObject *parent = nullptr);
+                     QObject *parent = nullptr, SyncBridge *bridge = nullptr,
+                     bool headless = false);
+    ~Session() override;
 
     bool isReady() const;
     bool isConfigured() const;
-    bool isBusy() const { return m_busy; }
-    QString errorMessage() const { return m_error; }
+    bool isBusy() const;
+    QString errorMessage() const;
+    void push();
+    void refreshCredentials();
     QString secretsError() const;
     QString loginUrl() const { return m_loginUrl; }
     QString serverUrl() const;
@@ -90,7 +95,7 @@ public:
     int completedCount() const;
     QString nextDueSummary() const;
     QVariantList tags() const;
-    int conflictCount() const { return m_conflicts.size(); }
+    int conflictCount() const;
     // How many tasks here still owe the server a change or a delete. Read
     // before an account is left, which empties them all.
     int owedCount() const;
@@ -268,6 +273,8 @@ private:
 
     Config *m_config;
     Store *m_store;
+    SyncBridge *m_bridge;
+    bool m_headless;
     CalendarModel *m_calendars;
     TaskModel *m_tasks;
     SmartListModel *m_smartLists;

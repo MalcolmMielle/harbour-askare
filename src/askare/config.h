@@ -97,12 +97,16 @@ public:
 
     Q_INVOKABLE void clearCredentials();
     Q_INVOKABLE void reloadSecrets();
+    void reload();
+    void cancelReload();
     Q_INVOKABLE static QString normalizeServerUrl(const QString &input);
 
 signals:
     void serverUrlChanged();
     void usernameChanged();
     void passwordChanged();
+    void passwordSaveStarted();
+    void credentialsStored();
     void ignoreSslErrorsChanged();
     void syncOnStartChanged();
     void syncIntervalChanged();
@@ -116,10 +120,16 @@ signals:
     void configuredChanged();
     void readyChanged();
     void secretsErrorChanged();
+    void reloadFinished();
 
 private:
     void store(const QString &key, const QVariant &value);
     void applyStoredPassword(const QString &password);
+    void secretsFailed(const QString &error);
+    void secretsSaveFailed(const QString &error);
+    void secretsStored();
+    void reloadServerSettings();
+    void reloadSyncSettings();
     void loadSmartLists();
     void storeSmartLists();
     int indexOfSmartList(int id) const;
@@ -142,6 +152,8 @@ private:
     QString m_sortOrder;
     QString m_defaultList;
     bool m_ready;
+    bool m_reloadPending;
+    bool m_discardReload;
 };
 
 #endif

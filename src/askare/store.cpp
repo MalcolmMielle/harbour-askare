@@ -203,6 +203,10 @@ bool Store::open()
         return false;
     }
 
+    QSqlQuery pragma(m_db);
+    pragma.exec(QStringLiteral("PRAGMA busy_timeout = 5000"));
+    pragma.exec(QStringLiteral("PRAGMA journal_mode = WAL"));
+
     // A file that cannot be brought to the schema this version reads is refused
     // as a whole: leaving it open with a column missing would have every query
     // fail on its own, and the app say nothing about why it is empty.

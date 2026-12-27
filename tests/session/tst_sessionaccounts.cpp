@@ -15,6 +15,7 @@
 #include "ics.h"
 #include "smartlistmodel.h"
 #include "store.h"
+#include "syncbridge.h"
 #include "taskmodel.h"
 #include "session.h"
 
@@ -241,6 +242,10 @@ private:
     QString m_loginName;
 };
 
+namespace SecretsStoreStub {
+extern bool deferLoads;
+}
+
 namespace {
 
 const QString AliceServer = QStringLiteral("https://cloud.example.org");
@@ -313,6 +318,30 @@ void removeStoredData()
 
 }
 
+class FakeBridge : public SyncBridge
+{
+public:
+    void sync() override { ++syncCalls; }
+    void push() override { ++pushCalls; }
+    void logout() override { ++logoutCalls; }
+    void resolveKeepMine(const QString &) override { ++keepMineCalls; }
+    void resolveKeepTheirs(const QString &) override { ++keepTheirsCalls; }
+    bool isBusy() const override { return busy; }
+    QString errorMessage() const override { return error; }
+    int conflictCount() const override { return conflictRows.size(); }
+    QVariantList conflicts() const override { return conflictRows; }
+    void publishChanged() { emit changed(); }
+
+    int syncCalls = 0;
+    int pushCalls = 0;
+    int logoutCalls = 0;
+    int keepMineCalls = 0;
+    int keepTheirsCalls = 0;
+    bool busy = false;
+    QString error;
+    QVariantList conflictRows;
+};
+
 class TestSessionAccounts : public QObject
 {
     Q_OBJECT
@@ -330,6 +359,8 @@ private slots:
 
     void aTaskOwedToAnotherAccountIsNotOfferedToThisOne();
     void theAccountSigningBackInStillSendsWhatItOwed();
+    void theGuiDelegatesServerWorkToTheDaemon();
+    void aCancelledReloadDoesNotRestoreTheOldAccount();
     void theEditorSeesLocalTimesForAUtcTask();
     void theListShowsAndFiltersByTheLocalDay();
 };
@@ -410,6 +441,78 @@ void TestSessionAccounts::theAccountSigningBackInStillSendsWhatItOwed()
     QTRY_COMPARE_WITH_TIMEOUT(server.writes.size(), 1, 20000);
     QVERIFY(server.writes.first().contains(Secret.toUtf8()));
     QTRY_COMPARE_WITH_TIMEOUT(session.owedCount(), 0, 20000);
+}
+
+void TestSessionAccounts::theGuiDelegatesServerWorkToTheDaemon()
+{
+    removeStoredData();
+
+    Store store;
+    Config config;
+    CalendarModel calendars(&store);
+    TaskModel tasks(&store);
+    SmartListModel smartLists(&config, &tasks, &store);
+    config.setSyncOnStart(false);
+    config.setServerUrl(AliceServer);
+    config.setUsername(QStringLiteral("alice"));
+    config.setPassword(QStringLiteral("alice-password"));
+    FakeBridge bridge;
+    Session session(&config, &store, &calendars, &tasks, &smartLists,
+                    nullptr, &bridge);
+
+    session.sync();
+    session.push();
+    QCOMPARE(bridge.syncCalls, 1);
+    QCOMPARE(bridge.pushCalls, 1);
+
+    bridge.busy = true;
+    bridge.error = QStringLiteral("daemon error");
+    bridge.conflictRows.append(QVariantMap());
+    QVERIFY(session.isBusy());
+    QCOMPARE(session.errorMessage(), bridge.error);
+    QCOMPARE(session.conflictCount(), 1);
+
+    session.resolveKeepMine(AliceHref);
+    session.resolveKeepTheirs(AliceHref);
+    QCOMPARE(bridge.keepMineCalls, 1);
+    QCOMPARE(bridge.keepTheirsCalls, 1);
+
+    QSignalSpy changed(&session, &Session::tasksChanged);
+    bridge.publishChanged();
+    QCOMPARE(changed.count(), 1);
+
+    session.logout();
+    QCOMPARE(bridge.logoutCalls, 1);
+    QVERIFY(config.isConfigured());
+}
+
+void TestSessionAccounts::aCancelledReloadDoesNotRestoreTheOldAccount()
+{
+    removeStoredData();
+
+    Config config;
+    config.setServerUrl(AliceServer);
+    config.setUsername(QStringLiteral("alice"));
+    config.setPassword(QStringLiteral("current-password"));
+    SecretsStoreStub::deferLoads = true;
+    config.reload();
+    config.cancelReload();
+    config.clearCredentials();
+
+    SecretsStore *secrets = config.findChild<SecretsStore *>();
+    QSignalSpy passwordChanged(&config, &Config::passwordChanged);
+    QSignalSpy reloaded(&config, &Config::reloadFinished);
+    const bool invoked = secrets && QMetaObject::invokeMethod(
+                secrets, "loaded", Qt::DirectConnection,
+                Q_ARG(QString, QStringLiteral("stale-password")));
+    SecretsStoreStub::deferLoads = false;
+
+    QVERIFY(secrets);
+    QVERIFY(invoked);
+    QVERIFY(config.password().isEmpty());
+    QVERIFY(!config.isConfigured());
+    QCOMPARE(passwordChanged.count(), 0);
+    QCOMPARE(reloaded.count(), 1);
 }
 
 // The fields the editor opens on show a UTC task in local time: 09:00Z is

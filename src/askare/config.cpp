@@ -49,6 +49,8 @@ Config::Config(QObject *parent)
     , m_sortKey(QStringLiteral("due"))
     , m_sortOrder(QStringLiteral("asc"))
     , m_ready(false)
+    , m_reloadPending(false)
+    , m_discardReload(false)
 {
     m_serverUrl = m_settings.value(QStringLiteral("server/url")).toString();
     m_username = m_settings.value(QStringLiteral("server/username")).toString();
@@ -66,11 +68,10 @@ Config::Config(QObject *parent)
     m_defaultList = m_settings.value(QStringLiteral("lists/defaultList")).toString();
     loadSmartLists();
     connect(&m_secrets, &SecretsStore::loaded, this, &Config::applyStoredPassword);
-    connect(&m_secrets, &SecretsStore::failed, this, [this](const QString &error) {
-        m_secretsError = error;
-        emit secretsErrorChanged();
-    });
-    m_secrets.load();
+    connect(&m_secrets, &SecretsStore::stored, this, &Config::secretsStored);
+    connect(&m_secrets, &SecretsStore::loadFailed, this, &Config::secretsFailed);
+    connect(&m_secrets, &SecretsStore::failed, this, &Config::secretsSaveFailed);
+    reloadSecrets();
 }
 
 bool Config::isConfigured() const
@@ -84,11 +85,71 @@ void Config::reloadSecrets()
         m_secretsError.clear();
         emit secretsErrorChanged();
     }
+    m_reloadPending = true;
+    m_discardReload = false;
     m_secrets.load();
+}
+
+void Config::cancelReload()
+{
+    if (m_reloadPending)
+        m_discardReload = true;
+}
+
+void Config::reload()
+{
+    m_settings.sync();
+    reloadServerSettings();
+    reloadSyncSettings();
+    reloadSecrets();
+}
+
+void Config::reloadServerSettings()
+{
+    const QString serverUrl = m_settings.value(QStringLiteral("server/url")).toString();
+    const QString username = m_settings.value(QStringLiteral("server/username")).toString();
+    const bool ignoreSslErrors = m_settings.value(QStringLiteral("server/ignoreSslErrors"), false).toBool();
+    if (serverUrl != m_serverUrl) {
+        m_serverUrl = serverUrl;
+        emit serverUrlChanged();
+    }
+    if (username != m_username) {
+        m_username = username;
+        emit usernameChanged();
+    }
+    if (ignoreSslErrors != m_ignoreSslErrors) {
+        m_ignoreSslErrors = ignoreSslErrors;
+        emit ignoreSslErrorsChanged();
+    }
+}
+
+void Config::reloadSyncSettings()
+{
+    const bool syncOnStart = m_settings.value(QStringLiteral("sync/onStart"), true).toBool();
+    const int syncInterval = m_settings.value(QStringLiteral("sync/intervalMinutes"), 0).toInt();
+    const bool syncAfterPush = m_settings.value(QStringLiteral("sync/afterPush"), true).toBool();
+    if (syncOnStart != m_syncOnStart) {
+        m_syncOnStart = syncOnStart;
+        emit syncOnStartChanged();
+    }
+    if (syncInterval != m_syncInterval) {
+        m_syncInterval = syncInterval;
+        emit syncIntervalChanged();
+    }
+    if (syncAfterPush != m_syncAfterPush) {
+        m_syncAfterPush = syncAfterPush;
+        emit syncAfterPushChanged();
+    }
 }
 
 void Config::applyStoredPassword(const QString &password)
 {
+    m_reloadPending = false;
+    if (m_discardReload) {
+        m_discardReload = false;
+        emit reloadFinished();
+        return;
+    }
     const bool wasConfigured = isConfigured();
     m_password = password;
     emit passwordChanged();
@@ -96,6 +157,34 @@ void Config::applyStoredPassword(const QString &password)
         emit configuredChanged();
     m_ready = true;
     emit readyChanged();
+    emit reloadFinished();
+}
+
+void Config::secretsFailed(const QString &error)
+{
+    m_reloadPending = false;
+    if (m_discardReload) {
+        m_discardReload = false;
+        emit reloadFinished();
+        return;
+    }
+    secretsSaveFailed(error);
+    emit reloadFinished();
+}
+
+void Config::secretsSaveFailed(const QString &error)
+{
+    m_secretsError = error;
+    emit secretsErrorChanged();
+}
+
+void Config::secretsStored()
+{
+    if (!m_secretsError.isEmpty()) {
+        m_secretsError.clear();
+        emit secretsErrorChanged();
+    }
+    emit credentialsStored();
 }
 
 void Config::store(const QString &key, const QVariant &value)
@@ -133,15 +222,17 @@ void Config::setUsername(const QString &username)
 
 void Config::setPassword(const QString &password)
 {
-    if (password == m_password)
+    if (password == m_password && m_secretsError.isEmpty())
         return;
 
     const bool wasConfigured = isConfigured();
     m_password = password;
-    if (m_password.isEmpty())
+    if (m_password.isEmpty()) {
         m_secrets.remove();
-    else
+    } else {
+        emit passwordSaveStarted();
         m_secrets.save(m_password);
+    }
     emit passwordChanged();
     if (wasConfigured != isConfigured())
         emit configuredChanged();
@@ -360,6 +451,10 @@ void Config::clearCredentials()
 {
     setPassword(QString());
     setUsername(QString());
+    if (!m_secretsError.isEmpty()) {
+        m_secretsError.clear();
+        emit secretsErrorChanged();
+    }
 }
 
 QString Config::normalizeServerUrl(const QString &input)

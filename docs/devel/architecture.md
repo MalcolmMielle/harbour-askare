@@ -12,7 +12,6 @@ nav_order: 1
 | Part | Purpose |
 |---|---|
 | `src/askare/config.*` | Server URL, user name, TLS preference and the sync settings in `~/.config/org.frapps/harbour-askare/settings.conf` |
-| `src/askare/notificationhints.h` | Sets lipstick hints, such as `x-nemo-display-on`, on a QML `Notification` |
 | `src/askare/secretsstore.*` | The app password in a device-lock collection of Sailfish Secrets |
 | `src/askare/loginflow.*` | Nextcloud login flow v2: ask for a login page, then poll until the server hands over an app password, or give up after twenty minutes, when the server drops the token |
 | `src/askare/httpclient.*` | `QNetworkAccessManager` wrapper: basic auth, custom methods, ETags, TLS preference, and a watchdog that abandons a reply thirty seconds after the last byte moved |
@@ -24,7 +23,11 @@ nav_order: 1
 | `src/askare/url.*` | Server URL normalisation and href joining |
 | `src/askare/sharedtext.*` | Text and addresses another app shared, made fit to write into a task |
 | `src/askare/store.*` | SQLite copy of one account's lists and tasks, in `askare.db`, marked with the account that wrote it |
-| `src/askare/session.*` | QML-facing controller: login, sync, save, delete |
+| `src/askare/session.*` | QML-facing controller: login, local edits, and either direct or delegated sync |
+| `src/askare/syncbridge.h` | The sync, push, logout and conflict-resolution boundary between the GUI and daemon |
+| `src/askare/daemonclient.*` | GUI-side reconnecting JSON-lines client for the daemon socket |
+| `src/askare/daemonprotocol.h` | Socket path and shared compact JSON-line framing; no credentials in messages |
+| `daemon/*` | `askare-daemon`: single-owner sync engine, reload queue, local server and reminder publisher |
 | `src/askare/calendarmodel.*` | Task lists, with their colour and open count |
 | `src/askare/taskmodel.*` | The tasks of one view, grouped and ordered for the list |
 | `src/askare/smartlistmodel.*` | The saved searches, with the number of tasks each keeps |
@@ -34,7 +37,15 @@ nav_order: 1
 | `qml/icons/*` | Custom 112×112 wireframe SVG field and menu icons |
 | `qml/modules/Opal/*` | Bundled Opal About, SupportMe, and LinkHandler modules |
 
-`src/main.cpp` publishes four context properties - `Askare` (the session), `Calendars`, `Tasks` and `Reminders` - and the pages bind to those. It also adds `qml/modules` to the QML import path so the bundled Opal modules resolve at runtime. Networking and ICS handling stay in C++; QML holds no request and parses no calendar data.
+`src/main.cpp` publishes four context properties - `Askare` (the session), `Calendars`, `Tasks` and `SmartLists` - and the pages bind to those. It also adds `qml/modules` to the QML import path so the bundled Opal modules resolve at runtime. Networking and ICS handling stay in C++; QML holds no request and parses no calendar data.
+
+## One sync owner
+
+`askare-daemon` starts with `user-session.target` and continuously owns automatic sync, manual sync, push-after-edit, conflict resolution, logout and reminders. The GUI keeps local editing, models and rendering. Its `Session` delegates those operations through the `SyncBridge` implemented by `DaemonClient`, so they travel over an owner-only `QLocalSocket` at `~/.config/org.frapps/harbour-askare/daemon.sock`; there is no ownership handoff between the processes.
+
+Both processes deliberately keep the `org.frapps` / `harbour-askare` application identity, so they share the existing settings, database and Secrets collection. The daemon reloads settings and Secrets before each requested action. Reloads are serialized, a newer request coalesces with the active one, and logout cancels both the pending action and any stale Secrets reply. Socket messages contain operation names, hrefs and state only, never the password. The database uses WAL and a five-second busy timeout for the two processes.
+
+The daemon broadcasts store changes and session state; the GUI reloads its models and caches busy, error and conflict state. `daemon.lock` prevents a second daemon from removing the active socket. The service and socket are local to the user, not network listeners.
 
 ## Messages to the user
 
@@ -42,17 +53,17 @@ A passing message has one route: `app.showToast()` in `qml/harbour-askare.qml` h
 
 A failed sign-in is the exception: `loginFailed` reaches the sign-in pages, which say so in place, because the reason belongs to the form the user is looking at. That is why `onLoginFailed()` in `session.cpp` does not also set `errorMessage`.
 
-Reminders keep their own notifications, published through `reminderNotice`: those persist, carry **Open** and **Mark done**, and are not toasts. The one notice object serves every reminder, since `publish()` asks the notification manager for a fresh id whenever it is given none, so a second reminder stands beside the first rather than replacing it. The notice carries the lipstick hints `x-nemo-display-on` and `x-nemo-priority` 120, set once through the `NotificationHints` context property, since `setHintValue()` is not invokable from QML: without them a notice of no category waits silently in the events view, neither waking the display nor showing on the lock screen.
+Reminders keep their own notifications, published by the daemon's `ReminderNotifier`: those persist, carry **Open** and **Done**, and are not toasts. Each publish creates a fresh notification, so reminders stand beside one another rather than replacing each other. The notice carries the lipstick hints `x-nemo-display-on` and `x-nemo-priority` 120. Before publishing, the daemon asks `com.nokia.profiled` for the active profile and includes the calendar alarm sound only when that profile is not silent.
 
-A reminder outlives the run that published it, and `Notification` delivers `clicked` and `actionInvoked` only to the object still holding the notice's id - the plugin says as much, and `checkActionInvoked()` compares the id it is given against `replacesId`. A notice tapped after a restart would therefore reach nobody. So each action instead carries a full D-Bus call, which `reminderAction()` builds and the notification manager places itself, and the `DBusAdaptor` in `qml/harbour-askare.qml` answers: `openTask` raises the window on the task, `markTaskDone` completes it where it stands. The call goes by name, so it arrives at whichever instance of the app is running. Nothing listens for the in-process signals any more, because the manager raises both - the remote call and `ActionInvoked` - and every tap would otherwise be served twice.
+A reminder outlives the process that published it, and `Notification` delivers `clicked` and `actionInvoked` only to the object still holding the notice's id. Each action therefore carries a full D-Bus call built with `Notification::remoteAction()`, and the existing `DBusAdaptor` in `qml/harbour-askare.qml` answers: `openTask` raises the window on the task, `markTaskDone` completes it where it stands and delegates the upload to the daemon. The call goes by name, so it arrives at whichever instance of the app is running or activated. Nothing listens for the in-process signals, because the manager raises both the remote call and `ActionInvoked` and every tap would otherwise be served twice.
 
 The name is the `OrganizationName` and `ApplicationName` of the desktop file, `org.frapps.harbour-askare`, which is what Sailjail lets the app own; the path and the interface drop the hyphen, which a bus name allows and they do not. It is claimed in `main.cpp`, once `view->show()` has returned, rather than through the `service` property of an adaptor: the share receiver puts an object of its own on the bus, and every object has to be in place before the name starts answering calls. The manager closes a notice itself once an action is invoked, so neither adaptor method does.
 
-The package deliberately installs no `dbus-1/services` file - the `Paths` suite of `sfdk check` answers `Installation not allowed in this location` for `/usr/share/dbus-1/services`. What starts the app from cold instead is `ExecDBus=harbour-askare` in the `[X-Sailjail]` section of the desktop file, which Harbour accepts. The activation belongs to the bus name rather than to whoever calls it, so a reminder tapped while the app is gone arrives by the same route a share does.
+The package deliberately installs no `dbus-1/services` file. What starts the app from cold instead is `ExecDBus=harbour-askare` in the `[X-Sailjail]` section of the desktop file. The activation belongs to the bus name rather than to whoever calls it, so a reminder tapped while the app is gone arrives by the same route a share does. The daemon itself is enabled separately through `user-session.target.wants`; it does not need a D-Bus service name.
 
 ## CalDAV rules
 
-A sync walks the server in a fixed order: PROPFIND for the current user principal, PROPFIND for its calendar home set, PROPFIND for the calendars under it, then one REPORT per calendar for its VTODOs. Only afterwards does it upload what the device changed, with PUT and DELETE.
+The daemon's headless `Session` runs every sync; the GUI's bridged `Session` never starts a DAV run. A sync walks the server in a fixed order: PROPFIND for the current user principal, PROPFIND for its calendar home set, PROPFIND for the calendars under it, then one REPORT per calendar for its VTODOs. Only afterwards does it upload what the device changed, with PUT and DELETE.
 
 The principal request goes to the stored server address with `/remote.php/dav/` appended, through `Url::serverBase()`. The path is kept, so a Nextcloud that lives under a directory is asked for there. Asking the host root for that path is what a server in a subdirectory answers with 404, and the lists then stay empty.
 
@@ -76,7 +87,7 @@ The answer to a write is taken against **the task that was sent**, held in `m_in
 
 Saving pushes straight away, through `saveTask()`'s own `pushDirty()`; the **Refresh after saving a task** setting decides only whether a pull follows. An edit made while a run is already on the wire cannot push there and then, so `pushDirty()` notes it in `m_pushDeferred` and the run honours it when it ends - `finishSync()` already pushes what is owed, and `onDavFailed()` pushes once more when the flag is set, which is what carries an edit past a run that failed under it. Only an edit sets the flag and `pushDirty()` clears it before sending, so a server that keeps refusing is tried once rather than in a circle.
 
-A refused version is a question rather than a failure. `Store::mergeRemote()` returns the remote versions it would not write because the task carries an edit of its own made against a version the server no longer holds, and `Session::noteConflict()` either settles the pair - the two say the same thing field for field, or the task was deleted here and only wants the ETag the delete is refused over - or keeps it for `ConflictPage` to ask about. The pairs live no longer than the app does, so a question left unanswered is met again by the next sync. The merge is where this is caught, rather than the 412: a CalDAV refusal carries no body to read the server's version from, and the REPORT that precedes every push has already read it. A task waiting to be settled is kept out of the push queue by `withoutConflicts()`, and so is one the server refused outright, held in `m_refused` until a pull says what to make of it - without that, `finishSync()`'s own `pushDirty()` would offer the same refused version again in a circle.
+A refused version is a question rather than a failure. `Store::mergeRemote()` returns the remote versions it would not write because the task carries an edit of its own made against a version the server no longer holds, and `Session::noteConflict()` either settles the pair - the two say the same thing field for field, or the task was deleted here and only wants the ETag the delete is refused over - or keeps it for `ConflictPage` to ask about. The pairs live in the daemon no longer than that process does, so closing the GUI leaves them available and restarting the daemon means a question left unanswered is met again by the next sync. The merge is where this is caught, rather than the 412: a CalDAV refusal carries no body to read the server's version from, and the REPORT that precedes every push has already read it. A task waiting to be settled is kept out of the push queue by `withoutConflicts()`, and so is one the server refused outright, held in `m_refused` until a pull says what to make of it - without that, `finishSync()`'s own `pushDirty()` would offer the same refused version again in a circle.
 
 The pull may answer that refusal by **not mentioning the task at all**, which `Session::settleVanished()` reads as the server no longer having it: the `If-Match` named a resource deleted elsewhere since, and a REPORT is taken for the whole of its calendar, as `dropMissing()` already takes it. A task marked `deleted` here is then simply removed, the delete having happened anyway. Any other is an edit nobody has seen, so `restartVanished()` drops its ETag and leaves it owed: the next write is the `If-None-Match: *` that puts the task back under the href and uid it already has, which is what keeps a subtask naming its parent. Nothing else settles that case - `noteConflict()` only ever sees tasks the pull returned, and `dropMissing()` skips dirty rows - so without it the task stayed owed, held in `m_refused` for as long as the app ran, offering an edit that could never go out.
 
@@ -118,7 +129,7 @@ Editing a saved set runs the same line the other way. `Config::setSmartListFilte
 
 ## Leaving an account
 
-`Session::logout()` is the one act that throws work away. It empties the store - the changes, the deletes, the answers the server was never given - and forgets the conflict pairs and the refused hrefs with it, none of which belongs to anything once the account is gone. There is no other way out of an account and no way to undo it, so what is at stake is counted before it happens: `owedCount` is the rows the server has not been told about, a change and a delete alike, counted in the database by `Store::dirtyCount()` rather than by reading every row, and notified on `tasksChanged`, which is when the rows move.
+`Session::logout()` is the one act that throws work away. The GUI delegates it to the daemon, whose `Session` empties the store - the changes, the deletes, the answers the server was never given - and forgets the conflict pairs and the refused hrefs with it. The daemon cancels any active reload before clearing the account, and its `loggedOut` message lets the GUI clear its own configuration and models. There is no other way out of an account and no way to undo it, so what is at stake is counted before it happens: `owedCount` is the rows the server has not been told about, a change and a delete alike, counted in the database by `Store::dirtyCount()` rather than by reading every row, and notified on `tasksChanged`, which is when the rows move.
 
 `SettingsPage` reads it. A session with nothing waiting signs out through the remorse it always had; one with anything waiting opens `SignOutPage` instead, which says how many tasks are waiting and how many of them changed on the server as well, and offers the two answers in its pulley. **Sync and sign out** runs a `sync()` of the app's own - after any run already going out has finished, since that one did not carry what is waiting - and leaves only once `owedCount` and `conflictCount` are both zero, so a refusal, an unreachable server or an unsettled pair keeps the tasks where they are and says so through a toast. **Sign out anyway** calls `logout()` directly: the page *is* the confirmation, and a remorse after it would be a second question about the same answer. Navigating back cancels, as it does everywhere.
 
@@ -130,15 +141,15 @@ The store is not "the tasks": it is **one account's copy**, and it says whose. `
 
 Sailjail gives the app three private directories, named after the `OrganizationName` and `ApplicationName` of the desktop file:
 
-* `~/.config/org.frapps/harbour-askare` - `settings.conf`
-* `~/.local/share/org.frapps/harbour-askare` - `askare.db`
+* `~/.config/org.frapps/harbour-askare` - `settings.conf`, plus the owner-only `daemon.sock` and `daemon.lock`
+* `~/.local/share/org.frapps/harbour-askare` - `askare.db` and its transient WAL files
 * `~/.cache/org.frapps/harbour-askare` - whatever the web view leaves behind; nothing the app writes itself
 
-The permissions are `Internet`, `Secrets` and `WebView`; no document, picture or calendar directory is asked for. The config and share directories are declared for the system backup through `X-HarbourBackup`.
+The GUI permissions are `Internet`, `Secrets` and `WebView`; no document, picture or calendar directory is asked for. The config and share directories are declared for the system backup through `X-HarbourBackup`. The daemon runs as the same user outside Sailjail, which is why this fork is not Harbour-compatible. It adds no broad D-Bus or filesystem grants: IPC stays on the private local socket and carries no credentials.
 
-## Reminders without a service
+## Daemon reminders and wakefulness
 
-`Reminders` checks the stored tasks every minute while the app runs, and each check notes the moment it announced, so a reminder fires once and an unchanged due date stays silent. That timer only ticks while the device is awake, so `qml/harbour-askare.qml` holds a `BackgroundJob` that wakes the app every five minutes for as long as a reminder is still ahead - `Reminders.armed` says whether one is.
+Only the daemon constructs `Reminders`. It checks the stored tasks every minute, and each check notes the moment it announced, so a reminder fires once and an unchanged due date stays silent. Closing the GUI does not disarm the timer. The timer ticks while the user session and device are awake; unlike the old GUI `BackgroundJob`, it does not wake a suspended phone, so a reminder due during suspend is announced after wake-up.
 
 ## Shares from other apps
 

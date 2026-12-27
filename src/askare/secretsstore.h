@@ -22,6 +22,8 @@ public:
 
 signals:
     void loaded(const QString &password);
+    void stored();
+    void loadFailed(const QString &error);
     void failed(const QString &error);
 
 private:

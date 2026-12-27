@@ -6,8 +6,6 @@ QT += dbus network sql
 # sailfishapp.prf pulls in link_pkgconfig and resolves PKGCONFIG afterwards, so
 # requesting link_pkgconfig here instead would drop -lsailfishapp from the link.
 PKGCONFIG += sailfishsecrets
-# Lipstick hints on the reminder notice, see src/askare/notificationhints.h.
-PKGCONFIG += nemonotifications-qt5
 
 INCLUDEPATH += $$PWD/src
 
@@ -27,12 +25,12 @@ SOURCES += \
     src/askare/davclient.cpp \
     src/askare/defaultlist.cpp \
     src/askare/davxml.cpp \
+    src/askare/daemonclient.cpp \
     src/askare/httpclient.cpp \
     src/askare/ics.cpp \
     src/askare/loginflow.cpp \
     src/askare/markdown.cpp \
     src/askare/recurrence.cpp \
-    src/askare/reminders.cpp \
     src/askare/secretsstore.cpp \
     src/askare/session.cpp \
     src/askare/sharedtext.cpp \
@@ -48,18 +46,19 @@ HEADERS += \
     src/askare/davclient.h \
     src/askare/defaultlist.h \
     src/askare/davxml.h \
+    src/askare/daemonclient.h \
+    src/askare/daemonprotocol.h \
     src/askare/httpclient.h \
     src/askare/ics.h \
     src/askare/loginflow.h \
     src/askare/markdown.h \
-    src/askare/notificationhints.h \
     src/askare/recurrence.h \
-    src/askare/reminders.h \
     src/askare/secretsstore.h \
     src/askare/session.h \
     src/askare/sharedtext.h \
     src/askare/smartlistmodel.h \
     src/askare/store.h \
+    src/askare/syncbridge.h \
     src/askare/taskedit.h \
     src/askare/taskmodel.h \
     src/askare/types.h \
@@ -75,6 +74,10 @@ TRANSLATIONS += \
     translations/harbour-askare-en.ts \
     translations/harbour-askare-it.ts \
     translations/harbour-askare-de.ts
+
+lupdate_only {
+    SOURCES += daemon/remindernotifier.cpp
+}
 
 DISTFILES += \
     harbour-askare.desktop \

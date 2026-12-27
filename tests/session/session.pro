@@ -47,6 +47,7 @@ HEADERS += \
     $$PWD/../../src/askare/sharedtext.h \
     $$PWD/../../src/askare/smartlistmodel.h \
     $$PWD/../../src/askare/store.h \
+    $$PWD/../../src/askare/syncbridge.h \
     $$PWD/../../src/askare/taskedit.h \
     $$PWD/../../src/askare/taskmodel.h \
     $$PWD/../../src/askare/types.h \

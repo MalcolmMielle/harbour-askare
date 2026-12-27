@@ -262,7 +262,7 @@ Page {
 
             TextSwitch {
                 width: parent.width
-                text: qsTr("Refresh when the app starts")
+                text: qsTr("Refresh when the background service starts")
                 checked: Askare.syncOnStart
                 onCheckedChanged: Askare.syncOnStart = checked
             }
@@ -282,7 +282,7 @@ Page {
 
                 width: parent.width
                 label: qsTr("Automatic refresh")
-                description: qsTr("Only while Askare is running.")
+                description: qsTr("Runs even while Askare is closed.")
                 Component.onCompleted: {
                     currentIndex = page.intervalIndex(Askare.syncInterval);
                     ready = true;
