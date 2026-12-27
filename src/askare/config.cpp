@@ -96,6 +96,10 @@ void Config::cancelReload()
         m_discardReload = true;
 }
 
+// Reloads the settings the daemon needs from disk: server identity, sync
+// preferences and Secrets. View-level settings (default list, sort order,
+// smart lists, show-completed/cancelled) stay local to the GUI process,
+// which reads them directly from its own QSettings instance.
 void Config::reload()
 {
     m_settings.sync();

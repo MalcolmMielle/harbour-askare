@@ -1,7 +1,7 @@
 TARGET = askare-daemon
 TEMPLATE = app
 
-QT += core gui network sql dbus
+QT += core network sql dbus
 CONFIG += console c++11 link_pkgconfig
 CONFIG -= app_bundle
 

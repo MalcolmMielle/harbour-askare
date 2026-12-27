@@ -1,5 +1,6 @@
 #include "daemonclient.h"
 
+#include <QDebug>
 #include <QJsonArray>
 
 #include "config.h"
@@ -122,8 +123,12 @@ void DaemonClient::failRequests()
     m_credentialsWritesPending = 0;
     QJsonObject logout;
     for (const QJsonObject &message : m_pending) {
-        if (message.value(QStringLiteral("type")).toString() == QLatin1String("logout"))
+        const QString type = message.value(QStringLiteral("type")).toString();
+        if (type == QLatin1String("logout"))
             logout = message;
+        else
+            qWarning() << "DaemonClient: dropping pending" << type
+                       << "request due to secrets error:" << m_config->secretsError();
     }
     m_pending.clear();
     if (!logout.isEmpty())

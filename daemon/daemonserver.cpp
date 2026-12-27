@@ -20,6 +20,7 @@ QJsonObject makeMessage(const QString &type)
 DaemonServer::DaemonServer(QObject *parent)
     : QObject(parent)
     , m_pendingAction(NoAction)
+    , m_pushAlsoRequested(false)
     , m_reloading(false)
     , m_reloadAgain(false)
     , m_reloadCancelled(false)
@@ -75,9 +76,11 @@ void DaemonServer::acceptConnections()
 
 void DaemonServer::readMessages(QLocalSocket *socket)
 {
-    QByteArray &buffer = m_buffers[socket];
-    buffer.append(socket->readAll());
-    const QList<QJsonObject> messages = takeDaemonMessages(&buffer);
+    auto it = m_buffers.find(socket);
+    if (it == m_buffers.end())
+        return;
+    it->append(socket->readAll());
+    const QList<QJsonObject> messages = takeDaemonMessages(&it.value());
     for (const QJsonObject &message : messages)
         applyMessage(message);
 }
@@ -102,8 +105,14 @@ void DaemonServer::applyMessage(const QJsonObject &message)
 
 void DaemonServer::requestReload(PendingAction action)
 {
-    if (action == SyncAction || (action == PushAction && m_pendingAction == NoAction))
-        m_pendingAction = action;
+    if (action == SyncAction) {
+        m_pendingAction = SyncAction;
+    } else if (action == PushAction) {
+        if (m_pendingAction == NoAction)
+            m_pendingAction = PushAction;
+        else if (m_pendingAction == SyncAction)
+            m_pushAlsoRequested = true;
+    }
     if (action == NoAction)
         m_reloadAgain = true;
     if (!m_reloading)
@@ -144,22 +153,31 @@ void DaemonServer::finishCancelledReload()
 void DaemonServer::runPendingAction()
 {
     const PendingAction action = m_pendingAction;
+    const bool pushAlso = m_pushAlsoRequested;
     m_pendingAction = NoAction;
+    m_pushAlsoRequested = false;
     if (!m_engine.config()->secretsError().isEmpty()) {
         sendState();
         return;
     }
     m_engine.session()->refreshCredentials();
-    if (action == SyncAction)
+    if (action == SyncAction) {
         m_engine.session()->sync();
-    else if (action == PushAction)
+        // sync() sets busy synchronously, so a push requested alongside it
+        // defers through m_pushDeferred and is honored by finishSync() on
+        // success or onDavFailed() on failure.
+        if (pushAlso)
+            m_engine.session()->push();
+    } else if (action == PushAction) {
         m_engine.session()->push();
+    }
     sendState();
 }
 
 void DaemonServer::logout()
 {
     m_pendingAction = NoAction;
+    m_pushAlsoRequested = false;
     m_reloadAgain = false;
     if (m_reloading) {
         m_reloadCancelled = true;

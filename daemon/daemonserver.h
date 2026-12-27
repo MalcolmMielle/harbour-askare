@@ -44,6 +44,7 @@ private:
     QLocalServer m_server;
     QHash<QLocalSocket *, QByteArray> m_buffers;
     PendingAction m_pendingAction;
+    bool m_pushAlsoRequested;
     bool m_reloading;
     bool m_reloadAgain;
     bool m_reloadCancelled;

@@ -222,7 +222,6 @@ void Session::push()
 void Session::refreshCredentials()
 {
     applyCredentials();
-    applySyncTimer();
 }
 
 QString Session::secretsError() const
