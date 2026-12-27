@@ -8,8 +8,9 @@
 class Store;
 
 // Watches stored tasks and reports a reminder once its moment has passed.
-// There is no background service: this runs while the application does, and
-// while a reminder waits the window asks the system to wake it for a check.
+// Only the daemon constructs this: it checks while the user session is awake,
+// whether the GUI is open or closed. The timer does not wake a suspended
+// device, so a reminder due during suspend is announced after wake-up.
 class Reminders : public QObject
 {
     Q_OBJECT

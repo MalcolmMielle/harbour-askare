@@ -63,7 +63,7 @@ void SecretsStore::load()
     run(request, [this](CollectionNamesRequest *request) {
         const Result result = request->result();
         if (result.code() != Result::Succeeded) {
-            emit failed(result.errorMessage());
+            emit loadFailed(result.errorMessage());
             return;
         }
         m_collectionExists = request->collectionNames().contains(CollectionName);
@@ -90,13 +90,16 @@ void SecretsStore::loadFromCollection()
             emit loaded(QString());
             return;
         }
-        emit failed(result.errorMessage());
+        emit loadFailed(result.errorMessage());
     });
 }
 
 void SecretsStore::save(const QString &password)
 {
-    writePassword(password, [](bool) {});
+    writePassword(password, [this](bool ok) {
+        if (ok)
+            emit stored();
+    });
 }
 
 void SecretsStore::writePassword(const QString &password, const std::function<void(bool)> &then)

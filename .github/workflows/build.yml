@@ -53,3 +53,27 @@ jobs:
       uses: softprops/action-gh-release@v2
       with:
         files: RPMS/*.rpm
+
+  desktop-tests:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+    - name: Install Qt
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y qt5-qmake qtbase5-dev libqt5sql5-sqlite
+    - name: Run daemon protocol tests
+      run: |
+        mkdir -p /tmp/askare-tests/daemonprotocol
+        cd /tmp/askare-tests/daemonprotocol
+        qmake "$GITHUB_WORKSPACE/tests/daemonprotocol/daemonprotocol.pro"
+        make
+        ./tst_daemonprotocol
+    - name: Run session tests
+      run: |
+        mkdir -p /tmp/askare-tests/session
+        cd /tmp/askare-tests/session
+        qmake "$GITHUB_WORKSPACE/tests/session/session.pro"
+        make
+        ./tst_sessionaccounts

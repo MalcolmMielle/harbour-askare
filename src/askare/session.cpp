@@ -10,6 +10,7 @@
 #include "recurrence.h"
 #include "sharedtext.h"
 #include "smartlistmodel.h"
+#include "syncbridge.h"
 #include "taskedit.h"
 #include "taskmodel.h"
 #include "url.h"
@@ -93,10 +94,13 @@ LocalTask detached(const LocalTask &task)
 }
 
 Session::Session(Config *config, Store *store, CalendarModel *calendars,
-                 TaskModel *tasks, SmartListModel *smartLists, QObject *parent)
+                 TaskModel *tasks, SmartListModel *smartLists, QObject *parent,
+                 SyncBridge *bridge, bool headless)
     : QObject(parent)
     , m_config(config)
     , m_store(store)
+    , m_bridge(bridge)
+    , m_headless(headless)
     , m_calendars(calendars)
     , m_tasks(tasks)
     , m_smartLists(smartLists)
@@ -145,6 +149,14 @@ Session::Session(Config *config, Store *store, CalendarModel *calendars,
     connect(m_config, &Config::defaultListChanged, this, &Session::defaultListChanged);
     connect(m_config, &Config::smartListsChanged, m_smartLists, &SmartListModel::reload);
     connect(m_config, &Config::readyChanged, this, &Session::syncIfStartupWanted);
+    if (m_bridge) {
+        connect(m_bridge, &SyncBridge::changed, this, &Session::reloadModels);
+        connect(m_bridge, &SyncBridge::busyChanged, this, [this](bool) { emit busyChanged(); });
+        connect(m_bridge, &SyncBridge::errorMessageChanged, this, [this](const QString &) { emit errorMessageChanged(); });
+        connect(m_bridge, &SyncBridge::conflictsChanged, this, &Session::conflictsChanged);
+        connect(m_bridge, &SyncBridge::notice, this, &Session::notice);
+        connect(m_bridge, &SyncBridge::taskMoved, this, &Session::taskMoved);
+    }
     // A file that cannot be brought to the schema this version reads leaves the
     // app with nothing to show and nothing to write; it is said here, since the
     // window is not there to be told yet, and said again once it is.
@@ -163,11 +175,18 @@ Session::Session(Config *config, Store *store, CalendarModel *calendars,
     applySort();
     if (m_config->isReady() && m_config->isConfigured()) {
         applyCredentials();
-        applyDefaultList();
+        if (!m_headless)
+            applyDefaultList();
     }
     applySyncTimer();
-    applyDayTimer();
+    if (!m_headless)
+        applyDayTimer();
     syncIfStartupWanted();
+}
+
+Session::~Session()
+{
+    m_dav.abandon();
 }
 
 bool Session::isReady() const
@@ -178,6 +197,31 @@ bool Session::isReady() const
 bool Session::isConfigured() const
 {
     return m_config->isConfigured();
+}
+
+bool Session::isBusy() const
+{
+    return m_busy || (m_bridge && m_bridge->isBusy());
+}
+
+QString Session::errorMessage() const
+{
+    return m_error.isEmpty() && m_bridge ? m_bridge->errorMessage() : m_error;
+}
+
+int Session::conflictCount() const
+{
+    return m_bridge ? m_bridge->conflictCount() : m_conflicts.size();
+}
+
+void Session::push()
+{
+    pushDirty();
+}
+
+void Session::refreshCredentials()
+{
+    applyCredentials();
 }
 
 QString Session::secretsError() const
@@ -308,6 +352,8 @@ void Session::applySort()
 
 void Session::applyDefaultList()
 {
+    if (m_headless)
+        return;
     const QString view = m_config->defaultList();
     if (view.isEmpty())
         m_tasks->showAll();
@@ -351,6 +397,10 @@ void Session::applyCalendarDefault(const QString &href)
 
 void Session::applySyncTimer()
 {
+    if (m_bridge) {
+        m_syncTimer.stop();
+        return;
+    }
     const int minutes = m_config->syncInterval();
     if (minutes <= 0 || !m_config->isConfigured()) {
         m_syncTimer.stop();
@@ -366,6 +416,8 @@ void Session::applySyncTimer()
 // timer is armed again each time, since a day is not always 24 hours long.
 void Session::applyDayTimer()
 {
+    if (m_headless)
+        return;
     const QDateTime now = QDateTime::currentDateTime();
     const QDateTime midnight(now.date().addDays(1), QTime(0, 0));
     m_dayTimer.start(now.msecsTo(midnight) + 1000);
@@ -379,6 +431,8 @@ void Session::onDayTurned()
 
 void Session::syncIfStartupWanted()
 {
+    if (m_bridge)
+        return;
     if (m_syncedOnStart || !m_config->isReady() || !m_config->isConfigured())
         return;
     if (!m_config->syncOnStart())
@@ -549,6 +603,11 @@ int Session::owedCount() const
 
 void Session::logout()
 {
+    if (m_bridge) {
+        cancelLogin();
+        m_bridge->logout();
+        return;
+    }
     // Everything the phone is holding goes with the account, including the
     // changes and the questions the server has never seen: the page before
     // this one is where that is said, and owedCount() is what it counts.
@@ -560,6 +619,7 @@ void Session::logout()
     // of before anything is cleared, and the run it belonged to with it.
     m_dav.abandon();
     forgetServerState();
+    setError(QString());
     if (!m_store->clear())
         setError(tr("The tasks on this device could not be removed."));
 
@@ -613,7 +673,7 @@ void Session::adoptAccount(const QString &server, const QString &user)
     // The view on show may name a task list of the account that has left, as
     // may the one the app opens on.
     m_tasks->showAll();
-    if (DefaultList::namesCalendar(m_config->defaultList()))
+    if (!m_headless && DefaultList::namesCalendar(m_config->defaultList()))
         m_config->setDefaultList(QString());
     if (owed > 0) {
         emit notice(tr("%n task(s) of the account before had not been uploaded and"
@@ -656,7 +716,14 @@ void Session::onLoginFailed(const QString &error)
 
 void Session::sync()
 {
-    if (!m_config->isConfigured() || m_busy)
+    if (!m_config->isConfigured())
+        return;
+    if (m_bridge) {
+        setError(QString());
+        m_bridge->sync();
+        return;
+    }
+    if (m_busy)
         return;
 
     m_pushOnly = false;
@@ -696,7 +763,7 @@ void Session::settleGoneCalendar(const QVector<CalendarInfo> &calendars)
         m_tasks->showAll();
 
     const QString view = m_config->defaultList();
-    if (DefaultList::namesCalendar(view) && !DefaultList::listsCalendar(calendars, view))
+    if (!m_headless && DefaultList::namesCalendar(view) && !DefaultList::listsCalendar(calendars, view))
         m_config->setDefaultList(QString());
 }
 
@@ -917,6 +984,8 @@ QVariantMap Session::conflictRow(const QPair<LocalTask, RemoteTask> &pair) const
 
 QVariantList Session::conflicts() const
 {
+    if (m_bridge)
+        return m_bridge->conflicts();
     QVariantList list;
     list.reserve(m_conflicts.size());
     for (int i = 0; i < m_conflicts.size(); ++i)
@@ -930,6 +999,10 @@ QVariantList Session::conflicts() const
 // whatever is there by then.
 void Session::resolveKeepMine(const QString &href)
 {
+    if (m_bridge) {
+        m_bridge->resolveKeepMine(href);
+        return;
+    }
     QPair<LocalTask, RemoteTask> pair;
     if (!takeConflict(href, &pair))
         return;
@@ -947,6 +1020,10 @@ void Session::resolveKeepMine(const QString &href)
 
 void Session::resolveKeepTheirs(const QString &href)
 {
+    if (m_bridge) {
+        m_bridge->resolveKeepTheirs(href);
+        return;
+    }
     QPair<LocalTask, RemoteTask> pair;
     if (!takeConflict(href, &pair))
         return;
@@ -1097,6 +1174,10 @@ void Session::pushDirty()
 {
     if (!m_config->isConfigured())
         return;
+    if (m_bridge) {
+        m_bridge->push();
+        return;
+    }
 
     // A run is already on the wire. The edit is owed a push of its own once
     // that run ends, which a run ending in failure would otherwise not give.

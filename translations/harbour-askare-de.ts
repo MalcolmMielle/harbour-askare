@@ -1208,16 +1208,16 @@
         <translation>Synchronisierung</translation>
     </message>
     <message>
-        <source>Refresh when the app starts</source>
-        <translation>Beim Start der App aktualisieren</translation>
+        <source>Refresh when the background service starts</source>
+        <translation>Beim Start des Hintergrunddienstes aktualisieren</translation>
     </message>
     <message>
         <source>Automatic refresh</source>
         <translation>Automatisch aktualisieren</translation>
     </message>
     <message>
-        <source>Only while Askare is running.</source>
-        <translation>Nur während Askare läuft.</translation>
+        <source>Runs even while Askare is closed.</source>
+        <translation>Läuft auch, wenn Askare geschlossen ist.</translation>
     </message>
     <message>
         <source>Refresh after saving a task</source>

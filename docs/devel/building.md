@@ -13,35 +13,38 @@ With the [Sailfish SDK](https://docs.sailfishos.org/Tools/Sailfish_SDK/Installat
 
 ```bash
 sfdk config target SailfishOS-5.0.0.62-aarch64
-sfdk qmake
+sfdk qmake harbour-askare.pro
 sfdk make
+mkdir -p build-daemon && cd build-daemon
+sfdk qmake ../daemon/askare-daemon.pro
+sfdk make
+cd ..
 sfdk rpm
 ```
 
-Deploy to a connected device:
+The RPM spec performs both builds in separate directories and installs the GUI, `askare-daemon`, and its enabled user-service unit. Install that RPM on a connected device, then start the service once for the current session; the package's `user-session.target.wants` link starts it in later sessions:
 
 ```bash
-sfdk config device "My Phone"
-sfdk deploy --sdk
+systemctl --user start askare-daemon.service
+systemctl --user status askare-daemon.service
+journalctl --user -u askare-daemon.service
 ```
 
-The app has been built for Sailfish OS 5.0.
+`sfdk deploy --sdk` remains useful for iterative GUI changes, but it does not replace installing the RPM when the daemon or service file changes. The app has been built for Sailfish OS 5.0.
 
 ## Continuous integration
 
-RPMs are built by [`.github/workflows/build.yml`](https://github.com/fravaccaro/harbour-askare/blob/main/.github/workflows/build.yml) for `aarch64`, `armv7hl` and `i486` on every push to `main` and on pull requests, and attached to a GitHub release when one is published.
+RPMs are built by [`.github/workflows/build.yml`](https://github.com/fravaccaro/harbour-askare/blob/main/.github/workflows/build.yml) for `aarch64`, `armv7hl` and `i486` on every push to `main` and on pull requests, and attached to a GitHub release when one is published. The same workflow builds and runs the daemon-protocol and session tests with desktop Qt.
 
 The documentation site is built by `.github/workflows/pages.yml` (Jekyll with the just-the-docs theme, configured in `_config.yml`) and deployed to GitHub Pages. The marketing page under `landing/` is kept out of that build; its published copy lives in the portfolio site.
 
 ## Packaging notes
 
-Harbour refuses an unstripped binary, and the SDK packaging path does not always strip by itself, so `rpm/harbour-askare.spec` strips the binary before the package is sealed. The spec also carries the Chum metadata block.
+The SDK packaging path does not always strip binaries by itself, so `rpm/harbour-askare.spec` strips both executables before the package is sealed. The spec also carries the Chum metadata block and excludes automatic `Provides:` for the bundled Opal QML modules. Installing `/usr/bin/askare-daemon` and `/usr/lib/systemd/user/askare-daemon.service` deliberately makes this fork incompatible with Harbour; the existing GUI package and executable remain `harbour-askare`.
 
-The spec file excludes automatic `Provides:` for the bundled Opal QML modules - Harbour forbids an application package from providing QML modules.
+The runtime dependencies are the Silica components, the WebView, the notification and D-Bus QML plugins, and `systemd-user-session-targets` for user-session enablement. Sailfish Secrets is linked through `pkgconfig(sailfishsecrets)` in both targets, and the daemon links the C++ Nemo notification library through `pkgconfig(nemonotifications-qt5)`. The old GUI keep-alive and multimedia dependencies are gone because the daemon now owns reminder publication.
 
-The runtime dependencies are the Silica components, the WebView, the notification and D-Bus QML plugins, `libkeepalive` for the reminder wake-ups, and the multimedia import for the reminder tone. Sailfish Secrets is linked through `pkgconfig(sailfishsecrets)` in `harbour-askare.pro`
-
-`main.cpp` claims the application's bus name, so the build needs `QT += dbus` and the spec a `BuildRequires: pkgconfig(Qt5DBus)`.
+`main.cpp` claims the application's bus name, so the build needs `QT += dbus` and the spec a `BuildRequires: pkgconfig(Qt5DBus)`. The daemon also uses D-Bus for the profile query and notification actions. Its unit is installed with a relative link in `user-session.target.wants`, so package removal removes the enablement with it.
 
 ## Tests
 
@@ -54,7 +57,7 @@ make
 ./tst_ics
 ```
 
-`tests/recurrence`, `tests/defaultlist`, `tests/taskedit`, `tests/store`, `tests/session` and `tests/http` are built the same way, around `recurrence.pro`, `defaultlist.pro`, `taskedit.pro`, `store.pro`, `session.pro` and `http.pro`.
+`tests/recurrence`, `tests/defaultlist`, `tests/taskedit`, `tests/store`, `tests/session`, `tests/http` and `tests/daemonprotocol` are built the same way, around `recurrence.pro`, `defaultlist.pro`, `taskedit.pro`, `store.pro`, `session.pro`, `http.pro` and `daemonprotocol.pro`. The protocol test uses only a temporary owner-local socket and covers partial and malformed JSON-line input. The session test also covers GUI-to-daemon delegation and cancellation of a stale Secrets reply during logout.
 
 ## Translations
 
@@ -64,6 +67,8 @@ English and Italian ship with the app. Translators work on the [Transifex projec
 2. Add it to `TRANSLATIONS` in `harbour-askare.pro`.
 3. Translate it with Qt Linguist and build; `sailfishapp_i18n` compiles and installs the `.qm`.
 4. Add the language to the desktop file's strings too, which are a resource of their own: write the code into `translations/desktop/LINGUAS`, create the `.po` beside it with `msginit`, and run `scripts/desktop-translations.sh`.
+
+The daemon's reminder strings reuse the `harbour-askare` translation context. `harbour-askare.pro` includes `daemon/remindernotifier.cpp` in an `lupdate_only` scope, so translation updates see those strings without linking the notifier into the GUI.
 
 Compiled `.qm` files are build artefacts and stay out of the repository.
 

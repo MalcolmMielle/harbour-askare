@@ -1,5 +1,9 @@
 #include "secretsstore.h"
 
+namespace SecretsStoreStub {
+bool deferLoads = false;
+}
+
 // A desktop build has no Sailfish Secrets. The credentials a test sets through
 // Config are the ones the APIs use, and no password is read back from a store,
 // so nothing here has to keep one. `load()` answers with no password at all,
@@ -13,11 +17,13 @@ SecretsStore::SecretsStore(QObject *parent)
 
 void SecretsStore::load()
 {
-    emit loaded(QString());
+    if (!SecretsStoreStub::deferLoads)
+        emit loaded(QString());
 }
 
 void SecretsStore::save(const QString &)
 {
+    emit stored();
 }
 
 void SecretsStore::remove()

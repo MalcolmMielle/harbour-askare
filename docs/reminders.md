@@ -13,10 +13,10 @@ Clearing the due date clears the reminder, since there is nothing left for it to
 
 ## When a reminder arrives
 
-Askare has no background service. A reminder is announced while the app is running, whether in front or in the background; while one is still ahead, the app asks Sailfish OS to wake it every five minutes so a locked phone does not hold the notice back. An app that has been closed announces nothing, and a reminder whose moment passed while it was closed arrives when the app is opened again.
+The `askare-daemon` user service checks stored tasks every minute, whether the app is open or closed. It starts with the Sailfish OS user session and is restarted by systemd if it fails. A reminder whose moment passes while the phone is suspended arrives when the phone wakes; the timer does not wake a suspended phone itself.
 
-The notice carries the title of the task, when it is due, and the title of its parent when the task is a subtask. Tapping it, or its **Open** action, opens the task. **Mark done** completes the task without opening it, and the change is uploaded when the app can reach the server. Each reminder is announced once: changing the due date or the offset makes a new moment, which is announced in its turn.
+The notice carries the title of the task, when it is due, and the title of its parent when the task is a subtask. Tapping it, or its **Open** action, opens the task. **Done** completes the task without opening the editor, and the daemon uploads the change when it can reach the server. Each reminder is announced once: changing the due date or the offset makes a new moment, which is announced in its turn.
 
-A notice waits as long as it is left alone, and still opens the task it was raised for after the app has been closed and started again. It does need the app to be running: a notice tapped while Askare is closed does nothing, since nothing is there to answer it.
+A notice waits as long as it is left alone. Its actions are D-Bus calls to the app's existing `org.frapps.harbour-askare` name, so tapping one can start the GUI through the desktop file's `ExecDBus=harbour-askare` activation even after it was closed.
 
-A reminder turns the display on and shows on the lock screen. It sounds with the calendar alarm tone of Sailfish OS, unless the phone is in the silent profile.
+A reminder turns the display on and shows on the lock screen. The daemon asks the active profile before publishing and includes the calendar alarm tone only when the profile is not silent.

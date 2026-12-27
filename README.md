@@ -30,11 +30,14 @@ The SailfishOS Community Team is on Liberapay:
 - Add, edit and delete tasks with a name, completion, priority, start and due dates, and notes written in Markdown.
 - Subtasks support.
 - Customizable due date reminders.
+- Background sync and reminder notifications through `askare-daemon`, including while the app is closed.
 
 ## Requirements
 
 - Sailfish OS 5.0 or newer
 - A reachable Nextcloud server with the Tasks app
+
+This fork installs a systemd user service and is therefore **not Harbour-compatible**. Install the release RPM through a repository that accepts user services, such as Chum.
 
 ## Using Askare
 

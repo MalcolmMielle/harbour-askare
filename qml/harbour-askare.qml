@@ -1,8 +1,6 @@
 import Nemo.DBus 2.0
-import Nemo.KeepAlive 1.2
 import Nemo.Notifications 1.0
 import Opal.SupportMe 1.0
-import QtMultimedia 5.6
 import QtQuick 2.0
 import Sailfish.Silica 1.0
 import "components"
@@ -230,56 +228,6 @@ ApplicationWindow {
         pageStack.push(Qt.resolvedUrl("pages/TaskEditPage.qml"), fields);
     }
 
-    function reminderBody(dueText, parentSummary) {
-        var due = dueText === "" ? qsTr("Task reminder") : qsTr("Due %1").arg(dueText);
-        return parentSummary === "" ? due : parentSummary + " - " + due;
-    }
-
-    // One notice serves every reminder: publish() asks for a fresh id each
-    // time it is given none, so a second reminder stands beside the first
-    // rather than replacing it, and nothing here is needed once it is out.
-    function publishReminder(href, summary, dueText, parentSummary) {
-        reminderNotice.replacesId = 0;
-        reminderNotice.summary = summary;
-        reminderNotice.body = app.reminderBody(dueText, parentSummary);
-        reminderNotice.previewSummary = reminderNotice.summary;
-        reminderNotice.previewBody = reminderNotice.body;
-        reminderNotice.remoteActions = app.reminderActions(href);
-        reminderNotice.publish();
-        app.playReminderSound();
-    }
-
-    function playReminderSound() {
-        profile.call("get_profile", [], function(name) {
-            if (name !== "silent")
-                reminderSound.play();
-
-        });
-    }
-
-    // A notice outlives the process that published it, and an action signal
-    // only ever reaches the object that holds its id. So the tap is a D-Bus
-    // call the notification manager places itself, which arrives at whichever
-    // instance of the app answers to the name - a later one included.
-    function reminderAction(name, displayName, icon, method, href) {
-        return {
-            "name": name,
-            "displayName": displayName,
-            "icon": icon,
-            "service": app.dbusService,
-            "path": app.dbusPath,
-            "iface": app.dbusIface,
-            "method": method,
-            "arguments": [href]
-        };
-    }
-
-    // "default" is the notice itself being tapped, rather than one of the
-    // actions drawn under it.
-    function reminderActions(href) {
-        return [app.reminderAction("default", "", "", "openTask", href), app.reminderAction("open", qsTr("Open"), "icon-s-task", "openTask", href), app.reminderAction("done", qsTr("Done"), "icon-s-installed", "markTaskDone", href)];
-    }
-
     initialPage: Askare.ready ? (Askare.configured ? tasksPage : loginPage) : startPage
     cover: Qt.resolvedUrl("cover/CoverPage.qml")
     allowedOrientations: defaultAllowedOrientations
@@ -368,11 +316,6 @@ ApplicationWindow {
         // A change this device would not keep belongs to the edit, not to the
         // sync the error line answers.
         onNotice: app.showToast(text)
-        onBusyChanged: {
-            if (!Askare.busy)
-                Reminders.check();
-
-        }
     }
 
     // A task needs a list, so the first sync of a new account is what lets a
@@ -384,41 +327,6 @@ ApplicationWindow {
 
     AskareNotification {
         id: globalNotification
-    }
-
-    // Sailfish keeps notification sounds in the category definitions, and has
-    // none for a reminder, so the tone is played here instead.
-    Audio {
-        id: reminderSound
-
-        source: "file:///usr/share/sounds/jolla-ringtones/stereo/jolla-calendar-alarm.ogg"
-        audioRole: Audio.NotificationRole
-    }
-
-    // Asked afresh for each reminder, so a silenced phone stays silent without
-    // the window having to follow every profile change.
-    DBusInterface {
-        id: profile
-
-        service: "com.nokia.profiled"
-        path: "/com/nokia/profiled"
-        iface: "com.nokia.profiled"
-    }
-
-    Notification {
-        id: reminderNotice
-
-        appName: "Askare"
-        appIcon: "harbour-askare"
-        isTransient: false
-        urgency: Notification.Normal
-        // Without these lipstick hints a notice of no category only lands in
-        // the events view: it neither turns the display on nor shows on the
-        // lock screen. The object is reused, so the hints ride every publish.
-        Component.onCompleted: {
-            NotificationHints.set(reminderNotice, "x-nemo-display-on", true);
-            NotificationHints.set(reminderNotice, "x-nemo-priority", 120);
-        }
     }
 
     // The bus name is not asked for here: main.cpp claims it once the window
@@ -438,30 +346,12 @@ ApplicationWindow {
         xml: '  <interface name="' + app.dbusIface + '">\n' + '    <method name="openTask">\n' + '      <arg name="href" type="s" direction="in"/>\n' + '    </method>\n' + '    <method name="markTaskDone">\n' + '      <arg name="href" type="s" direction="in"/>\n' + '    </method>\n' + '  </interface>\n'
     }
 
-    Connections {
-        target: Reminders
-        onDue: app.publishReminder(href, summary, dueText, parentSummary)
-    }
-
     // Text and links shared from other apps. They are shaped into the fields
     // of a task by the session and opened in the editor, never saved on their
     // own: what another app sent is the writer's to look at before it is kept.
     ShareReceiver {
         onTextShared: app.openSharedTask(Askare.sharedTextFields(text))
         onLinkShared: app.openSharedTask(Askare.sharedLinkFields(url, linkTitle))
-    }
-
-    // The timer inside Reminders only ticks while the device is awake, so a
-    // locked phone would hold a reminder back until something woke it.
-    BackgroundJob {
-        id: wakeUp
-
-        enabled: Reminders.armed
-        frequency: BackgroundJob.FiveMinutes
-        onTriggered: {
-            Reminders.check();
-            wakeUp.finished();
-        }
     }
 
     // Asks for support once the app has been used for a while, and not again
