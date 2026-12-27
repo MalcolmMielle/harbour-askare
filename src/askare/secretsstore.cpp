@@ -96,8 +96,8 @@ void SecretsStore::loadFromCollection()
 
 void SecretsStore::save(const QString &password)
 {
-    writePassword(password, [this](bool stored) {
-        if (stored)
+    writePassword(password, [this](bool ok) {
+        if (ok)
             emit stored();
     });
 }
